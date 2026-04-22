@@ -410,6 +410,7 @@ class BeatSheetService:
 
         user_prompt += "\n请基于以上信息生成场景列表（JSON 格式）："
 
+        # NOTE: beat-sheet-decomposition 不走 PromptManager 覆盖（JSON 结构化输出）
         return Prompt(
             system=system_prompt,
             user=user_prompt

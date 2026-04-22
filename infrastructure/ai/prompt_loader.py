@@ -92,11 +92,43 @@ class PromptLoader:
         return (entry or {}).get("user_template", "")
 
     def get_field(self, prompt_id: str, field: str, default: Any = None) -> Any:
-        """获取指定字段值（支持下划线前缀的私有字段如 _directives）。"""
+        """获取指定字段值（支持下划线前缀的私有字段如 _directives）。
+
+        优先顺序：
+        1. DB 中用户编辑的激活版本的 system/user_template（仅适用于 field=="system" 或 "user_template"）
+        2. JSON 文件中的字段（含下划线前缀的扩展字段如 _directives、_focus_instructions）
+        """
+        # DB 覆盖：仅对标准字段 system / user_template 生效，特殊的 _directives 等依然走 JSON
+        if field in ("system", "user_template"):
+            db_value = self._try_db_value(prompt_id, field)
+            if db_value:
+                return db_value
+
         entry = self._index.get(prompt_id)
         if not entry:
             return default
         return entry.get(field, default)
+
+    @staticmethod
+    def _try_db_value(prompt_id: str, field: str) -> Optional[str]:
+        """Best-effort read from PromptManager DB for user-edited override.
+        Returns None on any failure (caller falls back to JSON)."""
+        try:
+            from infrastructure.ai.prompt_manager import get_prompt_manager
+            mgr = get_prompt_manager()
+            mgr.ensure_seeded()
+            node = mgr.get_node(prompt_id, by_key=True)
+            if not node:
+                return None
+            if field == "system":
+                value = node.get_active_system()
+            elif field == "user_template":
+                value = node.get_active_user_template()
+            else:
+                return None
+            return value if value and value.strip() else None
+        except Exception:
+            return None
 
     # ------------------------------------------------------------------
     # 特殊结构访问（为沙漏 / 节拍等场景优化）

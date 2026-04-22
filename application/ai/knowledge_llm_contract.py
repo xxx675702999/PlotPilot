@@ -73,7 +73,7 @@ _INITIAL_KNOWLEDGE_INSTRUCTIONS = """你是专业的小说知识图谱构建助�
 
 
 def build_initial_knowledge_system_prompt() -> str:
-    """供 AutoKnowledgeGenerator 等拼接 system prompt（单一真源）。"""
+    """Return hardcoded system prompt (DB override disabled for JSON structured output)."""
     return _INITIAL_KNOWLEDGE_INSTRUCTIONS
 
 

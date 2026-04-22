@@ -146,8 +146,8 @@ async def llm_chapter_extract_bundle(
 - timeline_events：本章发生的时间线事件（世界内历法/相对时间），最多 5 条；无则 []。
 - 不要编造 beat 列表；summary/key_events/open_threads 用中文；严格合法 JSON。{foreshadow_context}"""
 
+    # NOTE: chapter-narrative-sync 不走 PromptManager 覆盖（JSON 结构化输出）
     user = f"第 {chapter_number} 章正文如下：\n\n{body}"
-
     prompt = Prompt(system=system, user=user)
     config = GenerationConfig(max_tokens=4096, temperature=0.45)
 

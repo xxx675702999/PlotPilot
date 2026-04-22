@@ -437,9 +437,21 @@ class VolumeSummaryService:
 {foreshadowing_text}
 
 请生成这一幕的摘要。"""
-        
+
+        from infrastructure.ai.prompt_manager import render_or_fallback
+        system, user = render_or_fallback(
+            "summary-act",
+            {
+                "act_title": act_node.title or "",
+                "act_description": act_node.description or "",
+                "chapters_text": chapters_text,
+                "foreshadowing_text": foreshadowing_text,
+            },
+            fallback_system=system,
+            fallback_user=user,
+        )
         return Prompt(system=system, user=user)
-    
+
     def _build_volume_summary_prompt(
         self,
         volume_node,
@@ -467,9 +479,20 @@ class VolumeSummaryService:
 {acts_text}
 
 请生成这一卷的摘要。"""
-        
+
+        from infrastructure.ai.prompt_manager import render_or_fallback
+        system, user = render_or_fallback(
+            "summary-volume",
+            {
+                "volume_title": volume_node.title or "",
+                "volume_description": volume_node.description or "",
+                "acts_text": acts_text,
+            },
+            fallback_system=system,
+            fallback_user=user,
+        )
         return Prompt(system=system, user=user)
-    
+
     def _build_part_summary_prompt(
         self,
         part_node,
@@ -496,9 +519,20 @@ class VolumeSummaryService:
 {volumes_text}
 
 请生成这一部的摘要。"""
-        
+
+        from infrastructure.ai.prompt_manager import render_or_fallback
+        system, user = render_or_fallback(
+            "summary-part",
+            {
+                "part_title": part_node.title or "",
+                "part_description": part_node.description or "",
+                "volumes_text": volumes_text,
+            },
+            fallback_system=system,
+            fallback_user=user,
+        )
         return Prompt(system=system, user=user)
-    
+
     def _build_checkpoint_summary_prompt(
         self,
         current_chapter: int,
@@ -524,7 +558,14 @@ class VolumeSummaryService:
 {chapters_text}
 
 请生成检查点摘要。"""
-        
+
+        from infrastructure.ai.prompt_manager import render_or_fallback
+        system, user = render_or_fallback(
+            "summary-checkpoint",
+            {"current_chapter": str(current_chapter), "chapters_text": chapters_text},
+            fallback_system=system,
+            fallback_user=user,
+        )
         return Prompt(system=system, user=user)
     
     # ==================== 辅助方法 ====================

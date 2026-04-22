@@ -111,6 +111,7 @@ class MacroRefactorProposalService:
 
 请提供修复建议（JSON 格式）："""
 
+        # NOTE: refactor-proposal 不走 PromptManager 覆盖（JSON 结构化输出）
         return Prompt(system=system_prompt, user=user_prompt)
 
     def _create_fallback_proposal(self) -> RefactorProposal:

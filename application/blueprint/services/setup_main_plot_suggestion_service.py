@@ -210,6 +210,7 @@ JSON Schema：
 
 请输出仅包含 plot_options 数组的 JSON 对象。"""
 
+        # NOTE: planning-main-plot-suggest 不走 PromptManager 覆盖（JSON 结构化输出）
         prompt = Prompt(system=system_prompt, user=user_prompt)
         config = GenerationConfig(max_tokens=2048, temperature=0.85)
 

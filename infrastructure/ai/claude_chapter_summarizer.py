@@ -59,6 +59,13 @@ Requirements:
 {content}"""
 
         try:
+            from infrastructure.ai.prompt_manager import render_or_fallback
+            system_prompt, user_prompt = render_or_fallback(
+                "chapter-summarizer",
+                {"content": content, "max_length": str(max_length)},
+                fallback_system=system_prompt,
+                fallback_user=user_prompt,
+            )
             # 创建提示词对象
             prompt = Prompt(system=system_prompt, user=user_prompt)
 

@@ -593,6 +593,9 @@ def build_auto_workflow(llm_service: LLMService) -> AutoNovelGenerationWorkflow:
     """用指定 LLM 实例构造章节工作流（与守护进程、API 共用同一 provider 时注入同一实例）。"""
     from application.audit.services.conflict_detection_service import ConflictDetectionService
     from application.audit.services.cliche_scanner import ClicheScanner
+    from infrastructure.ai.prompt_manager import get_prompt_manager
+
+    prompt_mgr = get_prompt_manager()
 
     return AutoNovelGenerationWorkflow(
         context_builder=get_context_builder(),
@@ -607,6 +610,7 @@ def build_auto_workflow(llm_service: LLMService) -> AutoNovelGenerationWorkflow:
         voice_fingerprint_service=get_voice_fingerprint_service(),
         conflict_detection_service=ConflictDetectionService(),
         cliche_scanner=ClicheScanner(),
+        prompt_manager=prompt_mgr,
     )
 
 

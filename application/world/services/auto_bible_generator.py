@@ -627,6 +627,7 @@ JSON 格式（不要有其他文字）：
 }}
 ```"""
 
+        # NOTE: bible-all 不走 PromptManager 覆盖（结构化 JSON 输出，DB 模板会丢 schema）
         bible_data = await self._call_llm_and_parse_with_retry(system_prompt, user_prompt)
         if bible_data:
             return bible_data
@@ -906,6 +907,7 @@ JSON 格式：
 }}
 ```"""
 
+        # NOTE: bible-worldbuilding 不走 PromptManager 覆盖（结构化 JSON 输出）
         return await self._call_llm_and_parse_with_retry(system_prompt, user_prompt)
 
     async def _generate_characters(self, premise: str, target_chapters: int, worldbuilding: Dict[str, Any]) -> Dict[str, Any]:
@@ -955,6 +957,7 @@ JSON 格式：
 }}
 ```"""
 
+        # NOTE: bible-characters 不走 PromptManager 覆盖（结构化 JSON 输出）
         return await self._call_llm_and_parse_with_retry(system_prompt, user_prompt)
 
     async def _generate_locations(self, premise: str, target_chapters: int, worldbuilding: Dict[str, Any], characters: list) -> Dict[str, Any]:
@@ -1008,6 +1011,7 @@ JSON 格式：
 }}
 ```"""
 
+        # NOTE: bible-locations 不走 PromptManager 覆盖（结构化 JSON 输出）
         return await self._call_llm_and_parse_with_retry(system_prompt, user_prompt)
 
     def _summarize_worldbuilding(self, wb: Dict[str, Any]) -> str:

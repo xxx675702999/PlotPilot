@@ -177,6 +177,23 @@ POV 角色：{scene.pov_character}
 
         user_prompt += "\n\n请生成场景正文："
 
+        from infrastructure.ai.prompt_manager import render_or_fallback
+        system_prompt, user_prompt = render_or_fallback(
+            "scene-generation",
+            {
+                "title": scene.title,
+                "goal": scene.goal,
+                "pov_character": scene.pov_character,
+                "location": scene.location or "",
+                "tone": scene.tone or "",
+                "estimated_words": str(scene.estimated_words),
+                "analysis_block": str(getattr(scene_analysis, 'characters', '')),
+                "previous_scenes_block": "\n".join(previous_scenes[-2:]) if previous_scenes else "",
+                "foreshadowing_block": str(relevant_context.get("foreshadowings", "")),
+            },
+            fallback_system=system_prompt,
+            fallback_user=user_prompt,
+        )
         return Prompt(
             system=system_prompt,
             user=user_prompt

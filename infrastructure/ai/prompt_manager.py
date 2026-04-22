@@ -750,6 +750,7 @@ class PromptManager:
         Returns:
             {"system": ..., "user": ...} 或 None
         """
+        self.ensure_seeded()
         node = self.get_node(node_key, by_key=True)
         if not node:
             return None
@@ -869,3 +870,27 @@ def get_prompt_manager() -> PromptManager:
     if _manager_instance is None:
         _manager_instance = PromptManager()
     return _manager_instance
+
+
+def render_or_fallback(
+    node_key: str,
+    variables: Optional[Dict[str, Any]] = None,
+    fallback_system: str = "",
+    fallback_user: str = "",
+) -> tuple[str, str]:
+    """Convenience helper: try PromptManager, else return fallback (system, user).
+
+    Each callsite passes its hardcoded prompt as the fallback, so the behavior is
+    preserved if DB load fails. If DB has a user-edited version, it takes over.
+    """
+    try:
+        mgr = get_prompt_manager()
+        result = mgr.render(node_key, variables or {})
+        if result:
+            system = result.get("system") or fallback_system
+            user = result.get("user") or fallback_user
+            if system and user:
+                return system, user
+    except Exception as exc:
+        logger.debug(f"render_or_fallback('{node_key}') failed: {exc}")
+    return fallback_system, fallback_user

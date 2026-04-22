@@ -100,9 +100,10 @@ class LLMVoiceAnalysisService:
         snippet = content[:2000] if len(content) > 2000 else content
 
         try:
+            # NOTE: style-analysis 不走 PromptManager 覆盖（JSON 结构化输出）
             prompt = Prompt(
                 system="你是专业的小说风格分析师，输出纯 JSON 格式。",
-                user=STYLE_ANALYSIS_PROMPT.format(content=snippet)
+                user=STYLE_ANALYSIS_PROMPT.format(content=snippet),
             )
             config = GenerationConfig(max_tokens=200, temperature=0.1)
 

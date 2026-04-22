@@ -66,6 +66,7 @@ _CHAPTER_STATE_SYSTEM = """你是一个专业的小说内容分析助手。你�
 
 
 def build_chapter_state_extraction_system_prompt() -> str:
+    """Return the hardcoded system prompt (DB override disabled for JSON structured output)."""
     return _CHAPTER_STATE_SYSTEM
 
 

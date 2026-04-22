@@ -23,7 +23,8 @@ class AIGenerationService:
         self,
         llm_service: LLMService,
         novel_repository: NovelRepository,
-        bible_repository: BibleRepository
+        bible_repository: BibleRepository,
+        prompt_manager=None,
     ):
         """初始化服务
 
@@ -31,14 +32,12 @@ class AIGenerationService:
             llm_service: LLM 服务
             novel_repository: Novel 仓储（同步设计，应用层负责协调）
             bible_repository: Bible 仓储（同步设计，应用层负责协调）
-
-        Note:
-            仓储使用同步接口是设计决策，应用层服务负责异步协调。
-            这样可以保持领域层简单，避免异步复杂性传播到领域模型。
+            prompt_manager: PromptManager（可选，从 DB 加载用户编辑的提示词）
         """
         self.llm_service = llm_service
         self.novel_repository = novel_repository
         self.bible_repository = bible_repository
+        self._prompt_manager = prompt_manager
 
     async def generate_chapter(
         self,
@@ -95,18 +94,42 @@ class AIGenerationService:
     ) -> Prompt:
         """构建章节生成提示词
 
-        Args:
-            novel: 小说实体
-            bible: Bible 实体（可选）
-            chapter_number: 章节编号
-            outline: 章节大纲
-
-        Returns:
-            Prompt 对象
+        优先从 PromptManager 加载 chapter-generation-basic 模板，
+        失败时降级为内联拼接。
         """
+        # Try PromptManager
+        if self._prompt_manager:
+            try:
+                self._prompt_manager.ensure_seeded()
+                char_info = ""
+                if bible and bible.characters:
+                    char_info = "\n".join([
+                        f"- {char.name}: {char.description}"
+                        for char in bible.characters
+                    ])
+                setting_info = ""
+                if bible and bible.world_settings:
+                    setting_info = "\n".join([
+                        f"- {setting.name}: {setting.description}"
+                        for setting in bible.world_settings
+                    ])
+                variables = {
+                    "novel_title": novel.title,
+                    "chapter_number": str(chapter_number),
+                    "outline": outline,
+                    "characters_section": char_info,
+                    "world_settings_section": setting_info,
+                }
+                result = self._prompt_manager.render("chapter-generation-basic", variables)
+                if result and (result.get("system") or result.get("user")):
+                    logger.info("AIGenerationService: using PromptManager template 'chapter-generation-basic'")
+                    return Prompt(system=result["system"], user=result["user"])
+            except Exception as e:
+                logger.debug(f"AIGenerationService PromptManager failed: {e}")
+
+        # Fallback: inline
         system_message = f"你是一位专业的小说作家，正在创作《{novel.title}》。"
 
-        # 添加人物信息
         if bible and bible.characters:
             char_info = "\n".join([
                 f"- {char.name}: {char.description}"
@@ -114,7 +137,6 @@ class AIGenerationService:
             ])
             system_message += f"\n\n主要人物：\n{char_info}"
 
-        # 添加世界设定
         if bible and bible.world_settings:
             setting_info = "\n".join([
                 f"- {setting.name}: {setting.description}"

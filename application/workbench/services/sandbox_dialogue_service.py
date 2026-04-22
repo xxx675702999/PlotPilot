@@ -135,6 +135,24 @@ class SandboxDialogueService:
 4. 长度控制在 2-4 句话；
 5. 不要输出角色名标签、分析说明、引号外注释。"""
 
+        from infrastructure.ai.prompt_manager import render_or_fallback
+        system, user = render_or_fallback(
+            "dialogue-generation",
+            {
+                "character_name": character_name,
+                "description": description,
+                "public_profile": public_profile,
+                "mental_state": mental_state or "NORMAL",
+                "verbal_tic": verbal_tic or "",
+                "idle_behavior": idle_behavior or "",
+                "relationship_block": relationship_block,
+                "related_block": related_block,
+                "history_block": history_block,
+                "scene_text": scene_text,
+            },
+            fallback_system=system,
+            fallback_user=user,
+        )
         return Prompt(system=system, user=user)
 
     def clean_generated_dialogue(self, content: str, character_name: str) -> str:

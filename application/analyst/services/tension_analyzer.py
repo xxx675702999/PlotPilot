@@ -201,6 +201,7 @@ class TensionAnalyzer:
 }}
 """
 
+        # NOTE: tension-analysis-diagnosis 不走 PromptManager 覆盖（JSON 结构化输出）
         return prompt
 
     def _parse_response(self, response: str) -> TensionDiagnosis:

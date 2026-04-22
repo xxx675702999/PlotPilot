@@ -1732,6 +1732,10 @@ class ContinuousPlanningService:
     }}
   ]
 }}"""
+        # NOTE: planning-quick-macro 不走 PromptManager 覆盖。
+        # 原因：DB/JSON 中的模板仅为人设描述，不包含完整的 JSON schema 约束；
+        # 而本方法硬编码的 system_msg 里有精确的 schema 和强制约束，
+        # 用户编辑 prompt plaza 会破坏结构化输出，导致 LLM 返回自由散文引发 JSON 解析失败。
         return Prompt(system=system_msg, user=user_msg)
 
     def _build_precise_macro_prompt(
@@ -2195,6 +2199,7 @@ class ContinuousPlanningService:
     }}
   ]
 }}"""
+        # NOTE: planning-act 不走 PromptManager 覆盖（同 planning-quick-macro 原因：结构化 JSON 输出）
         return Prompt(system=system_msg, user=user_msg)
 
     async def _get_previous_acts_summary(self, act_node: StoryNode) -> Optional[str]:

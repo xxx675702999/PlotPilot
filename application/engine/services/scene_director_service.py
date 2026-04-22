@@ -41,6 +41,7 @@ class SceneDirectorService:
         Returns:
             SceneDirectorAnalysis: 分析结果
         """
+        # NOTE: scene-director 不走 PromptManager 覆盖（JSON 结构化输出）
         user = f"章节号: {chapter_number}\n大纲:\n{outline.strip()}"
         prompt = Prompt(system=SCENE_DIRECTOR_SYSTEM, user=user)
         config = GenerationConfig(
