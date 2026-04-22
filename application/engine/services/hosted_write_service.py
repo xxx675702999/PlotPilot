@@ -121,6 +121,15 @@ class HostedWriteService:
 
                 if ev.get("type") == "done" and auto_save:
                     content = ev.get("content") or ""
+                    if not content.strip():
+                        logger.error(f"  × 章节 {n} 生成内容为空，跳过保存以避免污染已有正文")
+                        yield {
+                            "type": "saved",
+                            "chapter": n,
+                            "ok": False,
+                            "message": "模型返回空内容，已跳过保存",
+                        }
+                        continue
                     logger.info(f"  → 尝试保存章节 {n} ({len(content)} 字符)")
                     try:
                         # 先尝试更新已存在的章节

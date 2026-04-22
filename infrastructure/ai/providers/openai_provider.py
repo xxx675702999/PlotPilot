@@ -234,19 +234,34 @@ class OpenAIProvider(BaseProvider):
 
     @staticmethod
     def _extract_text_from_responses_chunk(chunk: Any) -> str:
-        """原生 Responses stream 解析封装"""
+        """原生 Responses stream 解析封装
+
+        支持的事件类型（OpenAI / xAI Grok / Anthropic 透传网关均已验证）：
+        - response.output_text.delta  {"delta": "文字片段"}   ← 主流
+        - response.content_part.added {"part": {"type":"output_text","text":"..."}}
+          content_part.added 的 text 通常是空串初始化，非空时也一并输出兼容历史行为
+        - message.delta               旧版兼容
+        """
         try:
             event_type = getattr(chunk, "type", "")
-            if event_type == "response.content_part.added":
+            if event_type == "response.output_text.delta":
+                delta = getattr(chunk, "delta", None)
+                if isinstance(delta, str):
+                    return delta
+            elif event_type == "response.content_part.added":
                 part = getattr(chunk, "part", None)
-                if part and getattr(part, "type", "") == "text":
-                    return getattr(part, "text", "")
+                if part:
+                    part_type = getattr(part, "type", "")
+                    if part_type in ("text", "output_text"):
+                        text = getattr(part, "text", "")
+                        if isinstance(text, str):
+                            return text
             elif event_type == "message.delta":
                 delta = getattr(chunk, "delta", None)
                 if delta:
-                     content = getattr(delta, "content", None)
-                     if isinstance(content, str):
-                         return content
+                    content = getattr(delta, "content", None)
+                    if isinstance(content, str):
+                        return content
         except Exception:
             pass
         return ""
