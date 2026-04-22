@@ -27,7 +27,11 @@ from application.engine.services.chapter_aftermath_pipeline import ChapterAfterm
 from application.engine.services.style_constraint_builder import build_style_summary
 from application.ai.llm_output_sanitize import strip_reasoning_artifacts
 from application.ai.llm_retry_policy import LLM_MAX_TOTAL_ATTEMPTS
-from application.workflows.beat_continuation import format_prior_draft_for_prompt
+from application.workflows.beat_continuation import (
+    build_consistency_snapshot,
+    build_preemptive_ai_guard,
+    format_prior_draft_for_prompt,
+)
 from domain.novel.value_objects.chapter_id import ChapterId
 from domain.novel.value_objects.word_count import WordCount
 
@@ -338,6 +342,14 @@ class AutopilotDaemon:
 
         target_act = next((n for n in act_nodes if n.number == target_act_number), None)
 
+        # 结构推荐参数在两个分支（动态幕生成 / 章节规划 fallback）都会用到，
+        # 必须在 if not target_act 之外提前计算。
+        from application.blueprint.services.continuous_planning_service import calculate_structure_params
+        target_chapters = novel.target_chapters or 100
+        struct_params = calculate_structure_params(target_chapters)
+        rec_chapters_per_act = struct_params["chapters_per_act"]
+        rec_acts_per_volume = struct_params["acts_per_volume"]
+
         # 动态幕生成：超长篇可能只规划了部/卷框架，幕节点需要动态生成
         if not target_act:
             # 先尝试找到父卷节点
@@ -345,13 +357,6 @@ class AutopilotDaemon:
                 [n for n in all_nodes if n.node_type.value == "volume"],
                 key=lambda n: n.number
             )
-
-            # 使用结构计算引擎获取推荐参数（替代硬编码的 // 3）
-            from application.blueprint.services.continuous_planning_service import calculate_structure_params
-            target_chapters = novel.target_chapters or 100
-            struct_params = calculate_structure_params(target_chapters)
-            rec_chapters_per_act = struct_params["chapters_per_act"]
-            rec_acts_per_volume = struct_params["acts_per_volume"]
 
             # 智能父卷选择：优先让当前卷填满（达到 rec_acts_per_volume 幕），再跳下一卷
             parent_volume = self._find_parent_volume_for_new_act(
@@ -1290,7 +1295,7 @@ class AutopilotDaemon:
         voice_anchors: str = "",
         chapter_draft_so_far: str = "",
     ) -> str:
-        """无 AutoNovelGenerationWorkflow 时的降级：爽文短 Prompt + 流式。"""
+        """无 AutoNovelGenerationWorkflow 时的降级：先尝试 PromptManager，再兜底硬编码。"""
         va = (voice_anchors or "").strip()
         voice_block = ""
         if va:
@@ -1298,6 +1303,18 @@ class AutopilotDaemon:
                 "【角色声线与肢体语言（Bible 锚点，必须遵守）】\n"
                 f"{va}\n\n"
             )
+
+        # Try PromptManager first
+        system, user = self._render_fallback_from_prompt_manager(
+            voice_block, context, outline, beat_prompt, beat, chapter_draft_so_far,
+        )
+        if system is not None:
+            max_tokens = int(beat.target_words * 1.5) if beat else 3000
+            prompt = Prompt(system=system, user=user)
+            config = GenerationConfig(max_tokens=max_tokens, temperature=0.85)
+            return await self._stream_llm_with_stop_watch(prompt, config, novel=novel)
+
+        # Hardcoded fallback
         system = f"""你是一位资深网文作家，擅长写爽文。
 {voice_block}写作要求：
 1. 严格按节拍字数和聚焦点写作
@@ -1316,8 +1333,14 @@ class AutopilotDaemon:
                 "\n【本章已生成正文（仅承接；禁止复述或重复已写对白与情节）】\n"
                 f"{prior}"
             )
+            # v5+: 从已生成正文提取一致性快照，强制 LLM 感知前文避免物理矛盾
+            snapshot = build_consistency_snapshot(prior)
+            if snapshot:
+                user_parts.append(f"\n{snapshot}")
         if beat_prompt:
             user_parts.append(f"\n{beat_prompt}")
+        # v5+: 预防性 AI 守护（即使 prior 为空也注入）
+        user_parts.append(f"\n{build_preemptive_ai_guard()}")
         user_parts.append("\n\n开始撰写：")
 
         max_tokens = int(beat.target_words * 1.5) if beat else 3000
@@ -1325,6 +1348,57 @@ class AutopilotDaemon:
         prompt = Prompt(system=system, user="\n".join(user_parts))
         config = GenerationConfig(max_tokens=max_tokens, temperature=0.85)
         return await self._stream_llm_with_stop_watch(prompt, config, novel=novel)
+
+    def _render_fallback_from_prompt_manager(
+        self,
+        voice_block: str,
+        context: str,
+        outline: str,
+        beat_prompt,
+        beat,
+        chapter_draft_so_far: str,
+    ):
+        """Try loading beat-generation prompt from PromptManager. Returns (system, user) or (None, None)."""
+        try:
+            from infrastructure.ai.prompt_manager import get_prompt_manager
+            mgr = get_prompt_manager()
+            mgr.ensure_seeded()
+        except Exception as e:
+            logger.debug(f"_stream_one_beat: PromptManager init failed: {e}")
+            return None, None
+
+        for node_key in ("autopilot-stream-beat", "chapter-generation-main"):
+            try:
+                variables = {
+                    "voice_block": voice_block,
+                    "context": context or "",
+                    "outline": outline,
+                    "beats": beat_prompt or "",
+                }
+                result = mgr.render(node_key, variables)
+                if result and (result.get("system") or result.get("user")):
+                    user = result.get("user", "")
+                    prior = format_prior_draft_for_prompt(chapter_draft_so_far)
+                    if prior:
+                        user += (
+                            "\n\n【本章已生成正文（仅承接；禁止复述或重复已写对白与情节）】\n"
+                            f"{prior}"
+                        )
+                        # v5+: 一致性快照注入
+                        snapshot = build_consistency_snapshot(prior)
+                        if snapshot:
+                            user += f"\n\n{snapshot}"
+                    if beat_prompt:
+                        user += f"\n\n{beat_prompt}"
+                    # v5+: 预防性 AI 守护
+                    user += f"\n\n{build_preemptive_ai_guard()}"
+                    user += "\n\n开始撰写："
+                    logger.info(f"_stream_one_beat: using PromptManager template '{node_key}'")
+                    return result["system"], user
+            except Exception as e:
+                logger.debug(f"_stream_one_beat: render '{node_key}' failed: {e}")
+
+        return None, None
 
     async def _upsert_chapter_content(self, novel, chapter_node, content: str, status: str):
         """最小事务：只更新章节内容，不涉及其他表"""

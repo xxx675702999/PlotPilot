@@ -3,7 +3,7 @@
 整合所有子项目组件，实现完整的章节生成流程。
 """
 import logging
-from typing import Tuple, Dict, Any, AsyncIterator, Optional, List
+from typing import Tuple, Dict, Any, AsyncIterator, Optional, List, TYPE_CHECKING
 from application.engine.services.context_builder import ContextBuilder
 from application.analyst.services.state_extractor import StateExtractor
 from application.analyst.services.state_updater import StateUpdater
@@ -24,7 +24,14 @@ from domain.novel.value_objects.novel_id import NovelId
 from domain.ai.services.llm_service import LLMService, GenerationConfig
 from domain.ai.value_objects.prompt import Prompt
 from application.ai.llm_output_sanitize import strip_reasoning_artifacts
-from application.workflows.beat_continuation import format_prior_draft_for_prompt
+from application.workflows.beat_continuation import (
+    build_consistency_snapshot,
+    build_preemptive_ai_guard,
+    format_prior_draft_for_prompt,
+)
+
+if TYPE_CHECKING:
+    from infrastructure.ai.prompt_manager import PromptManager
 
 logger = logging.getLogger(__name__)
 
@@ -93,6 +100,7 @@ class AutoNovelGenerationWorkflow:
         voice_fingerprint_service: Optional['VoiceFingerprintService'] = None,
         cliche_scanner: Optional['ClicheScanner'] = None,
         memory_engine: Optional['MemoryEngine'] = None,
+        prompt_manager: Optional['PromptManager'] = None,
     ):
         """初始化工作流
 
@@ -110,6 +118,7 @@ class AutoNovelGenerationWorkflow:
             voice_fingerprint_service: 风格指纹服务（可选）
             cliche_scanner: 俗套扫描器（可选）
             memory_engine: V6 记忆引擎（可选，提供 FACT_LOCK / BEATS / CLUES 注入与章后回写）
+            prompt_manager: 提示词管理器（可选，从 DB 加载用户编辑的提示词模板）
         """
         self.context_builder = context_builder
         self.consistency_checker = consistency_checker
@@ -154,6 +163,7 @@ class AutoNovelGenerationWorkflow:
         self.conflict_detection_service = conflict_detection_service
         self.voice_fingerprint_service = voice_fingerprint_service
         self.cliche_scanner = cliche_scanner
+        self.prompt_manager = prompt_manager
 
     def prepare_chapter_generation(
         self,
@@ -856,9 +866,16 @@ class AutoNovelGenerationWorkflow:
             except Exception as e:
                 logger.warning(f"MemoryEngine fact_lock 构建失败: {e}")
 
-        # ⚡ 提示词集中管理说明：
-        # 此模板对应 prompts_defaults.json 中的 id=workflow-chapter-generation
-        # 如需修改提示词内容，请编辑 JSON 文件而非此代码文件
+        # PromptManager path: load user-edited templates from DB
+        pm_system, pm_user = self._render_from_prompt_manager(
+            planning_section, voice_block, context, fact_lock,
+            outline, length_rule, beat_extra, beat_mode,
+            prior_in_chapter, beat_prompt, beat_index, total_beats,
+        )
+        if pm_system is not None:
+            return Prompt(system=pm_system, user=pm_user)
+
+        # Fallback: inline templates (used when PromptManager is unavailable)
         system_message = f"""你是一位专业的网络小说作家。根据以下上下文撰写章节内容。
 
 {planning_section}{voice_block}{context}
@@ -892,6 +909,11 @@ class AutoNovelGenerationWorkflow:
 【本章已生成正文（仅承接；禁止复述、改写或重复已交代的情节与对白；勿写章节标题）】
 {prior_in_chapter}
 """
+            # v5+: 从已生成正文提取"物体状态/倒计时/陈词/句式/比喻"一致性快照，
+            # 显式注入，让 LLM 感知前文避免物理矛盾和复读（Gemini 诊断的核心病灶）。
+            consistency_snapshot = build_consistency_snapshot(prior_in_chapter)
+            if consistency_snapshot:
+                user_message += f"\n{consistency_snapshot}\n"
 
         if beat_mode:
             bi = beat_index if beat_index is not None else 0
@@ -907,6 +929,10 @@ class AutoNovelGenerationWorkflow:
 {(beat_prompt or '').strip()}
 
 {beat_tail}"""
+
+        # v5+: 预防性 AI 守护（即使 prior 为空的节拍 1 也注入），
+        # 补足 build_consistency_snapshot 在节拍 1 的盲区
+        user_message += f"\n\n{build_preemptive_ai_guard()}"
 
         user_message += "\n\n开始撰写："
 
@@ -1155,6 +1181,140 @@ class AutoNovelGenerationWorkflow:
         except Exception as e:
             logger.warning(f"Failed to get style summary: {e}")
             return ""
+
+    def _render_from_prompt_manager(
+        self,
+        planning_section: str,
+        voice_block: str,
+        context: str,
+        fact_lock: str,
+        outline: str,
+        length_rule: str,
+        beat_extra: str,
+        beat_mode: bool,
+        prior_in_chapter: str,
+        beat_prompt: Optional[str],
+        beat_index: Optional[int],
+        total_beats: Optional[int],
+    ) -> Tuple[Optional[str], Optional[str]]:
+        """Try to load and render prompt templates from PromptManager.
+
+        Returns (system, user) if successful, (None, None) to fall back to inline.
+        """
+        if not self.prompt_manager:
+            return None, None
+
+        try:
+            self.prompt_manager.ensure_seeded()
+        except Exception as e:
+            logger.warning(f"PromptManager.ensure_seeded failed: {e}")
+            return None, None
+
+        # Try the full anti-AI prompt first, then the lightweight workflow version
+        for node_key in ("chapter-generation-main", "workflow-chapter-generation"):
+            rendered = self._try_render_node(node_key, planning_section, voice_block,
+                                             context, fact_lock, outline, length_rule,
+                                             beat_extra, beat_mode, prior_in_chapter,
+                                             beat_prompt, beat_index, total_beats)
+            if rendered is not None:
+                logger.info(f"PromptManager: using template '{node_key}'")
+                return rendered
+
+        logger.warning("PromptManager: no usable template found, falling back to inline")
+        return None, None
+
+    def _try_render_node(
+        self,
+        node_key: str,
+        planning_section: str,
+        voice_block: str,
+        context: str,
+        fact_lock: str,
+        outline: str,
+        length_rule: str,
+        beat_extra: str,
+        beat_mode: bool,
+        prior_in_chapter: str,
+        beat_prompt: Optional[str],
+        beat_index: Optional[int],
+        total_beats: Optional[int],
+    ) -> Optional[Tuple[str, str]]:
+        """Attempt to render a single PromptManager node. Returns None if not found."""
+        try:
+            variables = {
+                "planning_section": planning_section,
+                "voice_block": voice_block,
+                "context": context,
+                "fact_lock": fact_lock,
+                "outline": outline,
+                "length_rule": length_rule,
+                "beat_extra": beat_extra,
+                "beat_section": beat_prompt or "",
+                "prior_draft": "",
+            }
+
+            result = self.prompt_manager.render(node_key, variables)
+            if result is None:
+                return None
+
+            system = result.get("system", "")
+            user = result.get("user", "")
+            if not system and not user:
+                return None
+
+            # Append beat-specific sections that template may not cover
+            user = self._append_beat_sections(
+                user, beat_mode, prior_in_chapter, beat_prompt,
+                beat_index, total_beats,
+            )
+            return system, user
+
+        except Exception as e:
+            logger.debug(f"PromptManager.render('{node_key}') failed: {e}")
+            return None
+
+    def _append_beat_sections(
+        self,
+        user_message: str,
+        beat_mode: bool,
+        prior_in_chapter: str,
+        beat_prompt: Optional[str],
+        beat_index: Optional[int],
+        total_beats: Optional[int],
+    ) -> str:
+        """Append beat-mode sections (prior draft + beat instructions) to user message."""
+        if beat_mode and prior_in_chapter:
+            user_message += f"""
+
+【本章已生成正文（仅承接；禁止复述、改写或重复已交代的情节与对白；勿写章节标题）】
+{prior_in_chapter}
+"""
+            # v5+: 从已生成正文提取"物体状态/倒计时/陈词/句式/比喻"一致性快照，
+            # 显式注入，让 LLM 感知前文避免物理矛盾和复读（Gemini 诊断的核心病灶）。
+            consistency_snapshot = build_consistency_snapshot(prior_in_chapter)
+            if consistency_snapshot:
+                user_message += f"\n{consistency_snapshot}\n"
+        if beat_mode:
+            bi = beat_index if beat_index is not None else 0
+            tb = total_beats if total_beats is not None else 1
+            beat_tail = (
+                "本段只写该节拍对应正文，紧接上文已写正文之后继续，衔接自然。"
+                if prior_in_chapter
+                else "本段只写该节拍对应正文，与全章其它节拍情节连贯。"
+            )
+            user_message += f"""
+
+【节拍 {bi + 1}/{tb}】
+{(beat_prompt or '').strip()}
+
+{beat_tail}"""
+
+        # v5+: 预防性 AI 守护（即使 prior 为空的节拍 1 也注入），
+        # 补足 build_consistency_snapshot 在节拍 1 的盲区
+        user_message += f"\n\n{build_preemptive_ai_guard()}"
+
+        user_message += "\n\n开始撰写："
+        return user_message
 
     def _scan_cliches(self, content: str) -> List['ClicheHit']:
         """扫描俗套句式
